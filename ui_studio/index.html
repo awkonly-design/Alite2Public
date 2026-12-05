@@ -63,8 +63,12 @@
     <div class="splitter v" data-resize="right" data-invert="1"></div>
     <aside id="right" class="column">
       <section class="panel grow" id="panel-inspector">
-        <div class="panel-head"><span>SELECTION</span></div>
-        <div class="panel-body" id="info-body"></div>
+        <div class="panel-head tabs" id="right-tabs">
+          <button class="tab active" data-tab="selection">SELECTION</button>
+          <button class="tab" data-tab="ai" hidden>AI</button>
+        </div>
+        <div class="panel-body tab-page active" id="info-body" data-page="selection"></div>
+        <div class="panel-body tab-page chat-page" id="ai-body" data-page="ai"></div>
       </section>
     </aside>
   </div>

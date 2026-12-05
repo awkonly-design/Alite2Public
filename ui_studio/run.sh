@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Start Alite2 Studio and open it in the browser.
-#   ./run.sh          start (or just open the page if already running)
-#   ./run.sh claude   start Claude Code in the repository with the Alite2 Studio tools (MCP) connected
-#   ./run.sh codex    the same with the Codex CLI
-#   ./run.sh stop     stop the server listening on the port
+#   ./run.sh              start with the AI chat panel run by the Claude Code CLI (default),
+#                         or just open the page if already running
+#   ./run.sh --ai codex   the AI chat panel runs the Codex CLI instead
+#   ./run.sh --ai none    no AI chat panel
+#   ./run.sh claude       start Claude Code in the repository with the Alite2 Studio tools (MCP) connected
+#   ./run.sh codex        the same with the Codex CLI
+#   ./run.sh stop         stop the server listening on the port
+# If the chat panel's CLI is not installed, the panel stays hidden and the editor works over MCP as before.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -20,11 +24,26 @@ if [ "${1:-}" = "stop" ]; then
   echo "Note: if an AI assistant session started this server, its Alite2 Studio tools stop working until that session restarts."
   kill $PIDS
   exit 0
-elif [ -n "${1:-}" ] && [ "$1" != "claude" ] && [ "$1" != "codex" ]; then
-  echo "Usage: $0 [claude | codex | stop]" >&2
-  exit 1
 fi
-AI="${1:-}"
+
+usage() { echo "Usage: $0 [--ai claude|codex|none] [claude | codex | stop]" >&2; exit 1; }
+AI=""
+CHAT="${ALITE2_UI_AGENT:-claude}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    claude|codex) AI="$1" ;;
+    --ai) [ $# -ge 2 ] || usage; CHAT="$2"; shift ;;
+    --ai=*) CHAT="${1#--ai=}" ;;
+    *) usage ;;
+  esac
+  shift
+done
+case "$CHAT" in claude|codex|none) ;; *) usage ;; esac
+# the server reads this, also when the assistant's MCP process starts it
+export ALITE2_UI_AGENT="$CHAT"
+if [ "$CHAT" != none ] && ! command -v "$CHAT" >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/$CHAT" ]; then
+  echo "$CHAT CLI not found: the AI chat panel is off. Use an AI assistant over MCP (see README.md)."
+fi
 
 open_browser() {
   if command -v open >/dev/null 2>&1; then open "$URL"
@@ -51,13 +70,18 @@ if [ -n "$AI" ]; then
   if [ "$AI" = "claude" ]; then
     exec claude    # .mcp.json registers alite2-ui, .claude/settings.json enables it
   else
-    exec codex -c 'mcp_servers.alite2-ui.command="node"' -c "mcp_servers.alite2-ui.args=[\"$STUDIO/mcp/server.js\"]"
+    exec codex -c 'mcp_servers.alite2-ui.command="node"' -c "mcp_servers.alite2-ui.args=[\"$STUDIO/mcp/server.js\"]" \
+      -c "mcp_servers.alite2-ui.env={ ALITE2_UI_AGENT = \"$CHAT\" }"
   fi
 fi
 
 # Already running (npm start or an AI assistant session): just open the page.
-if curl -fs -o /dev/null "$URL"; then
+if STATUS="$(curl -fs "$URL/bridge/status")"; then
   echo "Alite2 Studio is already running at $URL"
+  RUNNING="$(printf '%s' "$STATUS" | sed -n 's/.*"agent":"\([a-z]*\)".*/\1/p')"
+  if [ -n "$RUNNING" ] && [ "$RUNNING" != "$CHAT" ]; then
+    echo "Its AI chat panel uses '$RUNNING', not '$CHAT'. To switch: $0 stop && $0 --ai $CHAT"
+  fi
   open_browser
   exit 0
 fi
@@ -73,5 +97,5 @@ fi
   echo "Server did not answer at $URL" >&2
 ) &
 
-echo "Starting Alite2 Studio at $URL (Ctrl+C to stop)"
+echo "Starting Alite2 Studio at $URL, AI chat: $CHAT (Ctrl+C to stop)"
 exec npm start

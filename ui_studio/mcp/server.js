@@ -6,6 +6,7 @@
 //   2. runs a WebSocket bridge: the editor tab connects on /bridge
 //   3. speaks MCP over stdio so an AI assistant (Claude Code, Codex, ...) can drive the editor tab
 //   4. builds the firmware and uploads it over WiFi (ArduinoOTA) to the lights it finds on the network
+//   5. runs the Claude Code / Codex CLI for the editor's AI chat panel (mcp/agent.js, socket /agent)
 //
 // Started by an AI assistant (MCP), it opens the editor in the browser unless ALITE2_UI_NO_BROWSER=1.
 //
@@ -32,6 +33,7 @@ import { wifiInfo, wifiPassword } from './wifi.js';
 import { exportUI } from '../js/export/index.js';
 import { toSketchLayout, isSketchUiFile } from '../js/export/sketch.js';
 import { checkProtected } from './protected.js';
+import { createAgent } from './agent.js';
 import { spawn } from 'node:child_process';
 import { firmwarePaths, otaConfig, compile, findDevices, findEspota, upload, factoryOta, normalizeOtaPassword, OTA_PASSWORD_HELP, OLD_FACTORY_MSG } from './firmware.js';
 
@@ -373,7 +375,8 @@ function startServer() {
         }
         if (url.pathname === '/bridge/status') {
           res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ editors: editors.size, active: !!editor }));
+          const ai = getAgent().info;
+          res.end(JSON.stringify({ editors: editors.size, active: !!editor, agent: ai.agent, agentAvailable: ai.available }));
           return;
         }
         let rel = decodeURIComponent(url.pathname);
@@ -393,16 +396,20 @@ function startServer() {
       const { pathname } = new URL(req.url, `http://${HOST}`);
       // only accept browser connections from our own origin (blocks other web pages from driving the bridge)
       const origin = req.headers.origin;
-      if (pathname === '/bridge' && !ALLOWED_ORIGINS.has(origin)) { socket.destroy(); return; }
+      if ((pathname === '/bridge' || pathname === '/agent') && !ALLOWED_ORIGINS.has(origin)) { socket.destroy(); return; }
       // the relay is for other local MCP processes only; browsers always send Origin, Node clients don't
       if (pathname === '/relay' && origin) { socket.destroy(); return; }
-      if (pathname !== '/bridge' && pathname !== '/relay') { socket.destroy(); return; }
-      wss.handleUpgrade(req, socket, head, (ws) => (pathname === '/bridge' ? onEditor(ws) : onRelay(ws)));
+      if (pathname !== '/bridge' && pathname !== '/relay' && pathname !== '/agent') { socket.destroy(); return; }
+      wss.handleUpgrade(req, socket, head, (ws) => (pathname === '/bridge' ? onEditor(ws) : pathname === '/agent' ? getAgent().onSocket(ws) : onRelay(ws)));
     });
     server.once('error', reject);
     server.listen(PORT, HOST, () => { writeToken(); log(`web app: http://${HOST}:${PORT}`); resolve(server); });
   });
 }
+
+// AI chat panel (Claude Code / Codex CLI), set up on the first chat connection
+let agent = null;
+const getAgent = () => (agent ||= createAgent({ root: ROOT, repo: path.join(ROOT, '..'), port: PORT, log }));
 
 let relayToken = null;
 function writeToken() {

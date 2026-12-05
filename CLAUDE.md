@@ -32,6 +32,8 @@ ESP32-S3 Arduino firmware (arduino-esp32 3.0.2, LVGL 8.3.11) for a battery LED l
 - `ui_studio/` — browser UI editor + MCP server (`alite2-ui`). Project: `ui_studio/project/alite2_ui.json` + `assets/*.png`.
   `ui_studio/js/simulator.js` (▶ Play) ports the key handling of `ui_ScreenState.ino`, the callbacks of `ui_ScreenEvent.ino`,
   the defaults of `parameters.ino` and the effects to JavaScript: when you change those in the firmware, update it too.
+  `ui_studio/mcp/agent.js` runs the editor's AI chat panel: `claude -p` / `codex exec` in the repository root with the
+  `alite2-ui` tools (Claude: file tools without a shell, edits inside the repository only). The same rules apply there.
 - `scripts/` — `setup.sh`, `build.sh`, `upload.sh [port]`, `upload_ota.sh <ip> <ota-password>`, `build_font.sh`, `clean.sh`.
 
 ## Rules

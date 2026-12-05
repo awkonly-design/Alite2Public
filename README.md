@@ -70,10 +70,16 @@ git clone https://github.com/awkonly-design/Alite2Public.git
 cd Alite2Public
 ./scripts/setup.sh                 # once: ESP32 core 3.0.2, pinned libraries, lv_conf.h
 
-./ui_studio/run.sh claude          # start Claude Code with the Alite2 Studio tools (MCP) connected
+./ui_studio/run.sh                 # open Alite2 Studio and talk to Claude Code in its AI chat panel
+# or
+./ui_studio/run.sh claude          # start Claude Code in the terminal with the Alite2 Studio tools (MCP) connected
 # or
 ./ui_studio/run.sh codex           # the same with the Codex CLI
 ```
+
+With `run.sh` alone, Alite2 Studio opens at <http://127.0.0.1:5190> with an **AI** tab next to **Selection**: a chat
+with Claude Code (or Codex: `./ui_studio/run.sh --ai codex`) that works in the repository while you watch the editor.
+It needs the CLI installed and signed in; without it the tab stays hidden.
 
 `run.sh claude` installs the editor's dependencies on first run, starts Claude Code in the repository (where
 `.mcp.json` registers the `alite2-ui` MCP server — approve it on the first start) and opens **Alite2 Studio** at
@@ -90,7 +96,8 @@ and builds it. To install it, press **▶ Build** in Alite2 Studio: when the bui
 your lights and press **Upload**, then type the 8-character OTA password each light shows on its LCD
 (**Setup → Radio**, at the bottom under the IP address).
 
-Other `run.sh` modes: `./ui_studio/run.sh` starts only the editor (no AI), `./ui_studio/run.sh stop` stops it.
+Other `run.sh` modes: `./ui_studio/run.sh --ai none` starts only the editor (no AI chat panel),
+`./ui_studio/run.sh stop` stops it.
 
 > **License:** personal use and modification on your own ALITE 2 only. Redistributing the source (modified or not),
 > building other products from it, or any commercial use is not allowed. See [LICENSE](LICENSE) and
@@ -208,7 +215,7 @@ upload a working firmware and it restarts normally. Hold F1 for 2 seconds to swi
 ## 4. See and adjust the screen UI, build and update over WiFi
 
 ```bash
-./ui_studio/run.sh       # opens http://127.0.0.1:5190
+./ui_studio/run.sh       # opens http://127.0.0.1:5190 (with the AI chat panel if Claude Code is installed)
 ```
 
 Alite2 Studio shows the selected screen as it looks on the device (pick a screen in the SCREENS list). By hand you can change the layout — position, size and align — edit texts, dropdown / roller options, tabview tabs and images, and save
@@ -254,7 +261,21 @@ or output limits), so check the final colours on the light itself.
 
 ## 5. Vibe coding with an AI assistant
 
-### One command: start the assistant with the MCP tools connected
+### In the editor: the AI chat panel
+
+```bash
+./ui_studio/run.sh              # AI chat panel with Claude Code (default)
+./ui_studio/run.sh --ai codex   # AI chat panel with the Codex CLI
+./ui_studio/run.sh --ai none    # no AI chat panel
+```
+
+The **AI** tab next to **Selection** runs the CLI in the repository root, so `CLAUDE.md` / `AGENTS.md` apply. Ask it
+what you would ask in the terminal; it edits the UI through the MCP tools while you watch, changes the firmware code
+and builds. **Stop** stops a run, **New chat** starts over. Claude Code gets the Alite2 Studio tools and file tools for
+the repository, without a shell. If the CLI is not installed the tab stays hidden. Details:
+[ui_studio/README.md](ui_studio/README.md#ai-chat-panel).
+
+### One command: start the assistant in the terminal with the MCP tools connected
 
 ```bash
 ./ui_studio/run.sh claude     # Claude Code + Alite2 Studio MCP tools

@@ -16,6 +16,7 @@ import { Tour } from './tour.js';
 import { PALETTE, PALETTE_NAMES } from './render.js';
 import { h, icon, wicon } from './icons.js';
 import { Bridge } from './bridge.js';
+import { ChatPanel } from './chat.js';
 
 const $ = (id) => document.getElementById(id);
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -54,11 +55,13 @@ class App {
     this.simulator = new Simulator(this);
     this.tour = new Tour(this);
     this.bridge = new Bridge(this);
+    this.chat = new ChatPanel(this);
 
     this.buildToolbar();
     this.bindGlobal();
     this.bindSplitters();
     this.bindBottomTabs();
+    this.bindRightTabs();
     this.refreshAll();
     this.log('Alite2 Studio started');
     this.loadFromServer({ initial: true });
@@ -722,6 +725,14 @@ class App {
         window.addEventListener('mouseup', up);
       });
     });
+  }
+  bindRightTabs() {
+    document.querySelectorAll('#right-tabs .tab').forEach((t) => t.addEventListener('click', () => this.showRightTab(t.dataset.tab)));
+  }
+  showRightTab(name) {
+    document.querySelectorAll('#right-tabs .tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
+    document.querySelectorAll('#panel-inspector .tab-page').forEach((pg) => pg.classList.toggle('active', pg.dataset.page === name));
+    if (name === 'ai') this.chat.input.focus();
   }
   bindBottomTabs() {
     const tabs = document.querySelectorAll('#bottom-tabs .tab');
