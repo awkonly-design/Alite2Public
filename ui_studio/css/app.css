@@ -653,3 +653,12 @@ html, body { background: var(--bg); color: var(--text); }
 .chat-msg table { border-collapse: collapse; margin: 4px 0; font-size: 11px; }
 .chat-msg th, .chat-msg td { border: 1px solid #d0d3d8; padding: 2px 6px; text-align: left; }
 .chat-msg th { background: #f0f2f5; }
+.chat-perm { border: 1px solid #e0a53a; border-radius: 8px; padding: 6px 8px; background: linear-gradient(180deg, #fffaf0, #fff3dc); color: #1d1d1f; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.chat-perm.allow, .chat-perm.always, .chat-perm.deny, .chat-perm.expired { border-color: #c8c8c8; background: #fff; opacity: .75; box-shadow: none; }
+.chat-perm .perm-head b { font-family: ui-monospace, Menlo, monospace; }
+.chat-perm .perm-state { margin-left: 6px; color: #6a6f78; }
+.chat-perm .perm-file { font-family: ui-monospace, Menlo, monospace; font-size: 11px; word-break: break-all; }
+.chat-perm .perm-desc { color: #6a6f78; font-size: 11px; }
+.chat-perm pre { background: #f3f4f6; border: 1px solid #dadde2; color: #2b2f36; padding: 6px; border-radius: 4px; margin: 0; overflow-x: auto; font-family: ui-monospace, Menlo, monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 220px; }
+.chat-perm .perm-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.chat-perm .perm-deny { color: #c42a21; }

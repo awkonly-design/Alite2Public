@@ -90,11 +90,14 @@ firmware code in sync, or build; you watch the editor while it works, and each U
 - The CLI runs as you, with your login and plan.
 - Enter sends, Shift+Enter adds a line, **Stop** stops the run, **New chat** forgets the conversation; otherwise each
   message continues the previous session. The transcript is kept in the browser (localStorage).
-- Claude gets the Alite2 Studio tools and the file tools Read, Edit, Write, Glob and Grep: no shell, no web. Edits are
-  accepted inside the repository only. It reads only the repository's Claude settings (`--setting-sources project,local`),
-  so folders or allow rules in your own `~/.claude/settings.json` do not apply to it.
-- Codex runs with `--sandbox workspace-write` in the repository (its shell can read files outside it) and gets the Alite2
-  Studio MCP server through `-c mcp_servers.alite2-ui.*`. This path follows the Codex docs but has not been tried yet.
+- The chat AI can do what `./run.sh claude` / `./run.sh codex` can do in a terminal: your settings, all its tools and
+  your MCP servers. The `alite2-ui` server is passed under its usual name, so it replaces a configured copy.
+- Claude asks before acting where it would ask in the terminal: the chat shows an **Allow** / **Allow for this chat** /
+  **Deny** card (`--permission-prompt-tool`, answered through the `chat_permission` tool of this MCP server). Only the
+  chat that sent the message can answer, and **Stop** or closing the page denies what is still open.
+  The Alite2 Studio tools run without asking: you watch every UI change and can undo it.
+- `codex exec` cannot ask: Codex runs in `--sandbox workspace-write`, the sandbox the terminal Codex uses by default,
+  and gets the server through `-c mcp_servers.alite2-ui.*`. This path follows the Codex docs but has not been tried yet.
 - The chat socket (`/agent`) accepts only the editor's own origin, like the editor socket.
 - To switch CLIs, stop the server first (`./run.sh stop && ./run.sh --ai codex`).
 

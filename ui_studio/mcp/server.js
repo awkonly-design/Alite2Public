@@ -48,7 +48,7 @@ const HTTP_ONLY = process.argv.includes('--http');
 const log = (...a) => console.error('[alite2-ui]', ...a); // stdout is reserved for MCP
 const TIMEOUT = 30000;
 // relayed server calls that take longer than TIMEOUT
-const LONG_TIMEOUTS = { build_run: 20 * 60e3, upload_run: 15 * 60e3, devices_scan: 60e3 };
+const LONG_TIMEOUTS = { build_run: 20 * 60e3, upload_run: 15 * 60e3, devices_scan: 60e3, chat_permission: 60 * 60e3 };
 const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 // Host header check blocks DNS-rebinding (a foreign domain resolving to 127.0.0.1)
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
@@ -95,6 +95,8 @@ const serverMethods = {
   build_run: ({ text }) => runExclusive(() => runBuild(text)),
   devices_scan: () => scanDevices(),
   upload_run: ({ targets }) => runExclusive(() => runUpload(targets)),
+  // a permission question of the chat panel's Claude, relayed by the MCP process of that chat run (see agent.js)
+  chat_permission: (p) => getAgent().permission(p || {}),
 };
 /** Methods the editor tab (browser) may call: saving the fixed project, adding PNG assets and a read-only reference check.
  *  Exporting is done through MCP (export_ui). */
@@ -681,6 +683,14 @@ function buildMcp() {
 
   tool('export_ui', 'Save, then generate the LVGL C sources and write them into the firmware sketch folder src/Alite2/ (ui.c/.h, ui_<Screen>.c/.h, ui_img_*.c, ui_helpers.c/.h, ui_events.h). Only generated files are replaced; generated files of deleted screens/images are removed. Then build with ./scripts/build.sh.', {},
     async () => { const { text: t } = await saveFromEditor(); return callServer('export_ui', { text: t }); });
+
+  // only in the MCP process of an AI chat panel run: Claude's --permission-prompt-tool, answered in the chat panel
+  const chatRun = process.env.ALITE2_UI_CHAT_RUN;
+  if (chatRun) {
+    tool('chat_permission', 'Internal: asks the user in the Alite2 Studio chat panel whether a tool call may run. Not for direct use.',
+      { tool_name: z.string(), input: z.record(z.string(), z.any()), tool_use_id: z.string().optional() },
+      ({ tool_name, input }) => callServer('chat_permission', { run: chatRun, tool_name, input }));
+  }
   return mcp;
 }
 

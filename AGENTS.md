@@ -30,6 +30,8 @@ ESP32-S3 Arduino firmware (arduino-esp32 3.0.2, LVGL 8.3.11) for a battery LED l
   - `multi_language.c` English → Korean/Japanese strings (keyed by English text)
   - `ui.c`, `ui.h`, `ui_*Screen*.c/.h`, `ui_img_*.c`, `ui_helpers.*`, `ui_events.h` — **generated**, never edit by hand
 - `ui_studio/` — browser UI editor + MCP server (`alite2-ui`). Project: `ui_studio/project/alite2_ui.json` + `assets/*.png`.
+  `ui_studio/mcp/agent.js` runs the editor's AI chat panel: `claude -p` / `codex exec` in the repository root, with the
+  same tools and rules as in a terminal; Claude's permission questions appear as Allow / Deny cards in the chat.
   `ui_studio/mcp/agent.js` runs the editor's AI chat panel: `claude -p` / `codex exec` in the repository root with the
   `alite2-ui` tools (Claude: file tools without a shell, edits inside the repository only). The same rules apply there.
 - `scripts/` — `setup.sh`, `build.sh`, `upload.sh [port]`, `upload_ota.sh <ip> <ota-password>`, `build_font.sh`, `clean.sh`.

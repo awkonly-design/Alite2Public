@@ -1,13 +1,17 @@
-// AI chat panel backend: runs the Claude Code CLI (`claude -p`) or the Codex CLI (`codex exec`) for the chat
-// panel of the editor tab, and streams what it does back over the /agent socket.
+// AI chat panel backend: runs the Claude Code CLI (`claude -p`) or the Codex CLI (`codex exec`)
+// for the chat panel of the editor tab, and streams what it does back over the /agent socket.
 //
-// The CLI runs in the repository root, so CLAUDE.md / AGENTS.md apply. It gets this server's MCP tools
-// (mcp/server.js: its process finds the port taken by us and relays through this server, so the AI edits the
-// open editor tab) and may read and edit files in the repository, without a shell for Claude.
+// The CLI runs in the repository root, so CLAUDE.md / AGENTS.md apply, and the chat AI can do what
+// `./run.sh claude` / `./run.sh codex` can do in a terminal: your settings, all its tools and your MCP servers.
+// This project's MCP server (mcp/server.js) is passed under its usual name, so it replaces a configured copy; that
+// process finds the port taken by us and relays its tool calls through this server, so the AI edits the open editor tab.
+// Where the terminal CLI would ask before acting, Claude asks in the chat panel instead: --permission-prompt-tool
+// points at the chat_permission tool of that MCP server, which relays the question here and on to the chat panel.
 //
 // Which CLI: ALITE2_UI_AGENT=claude (default) | codex | none. If the CLI is not installed, the chat panel stays
 // hidden and the editor works as before (an AI assistant session drives it over MCP).
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,9 +21,11 @@ const AGENTS = {
   codex: { label: 'Codex', bin: 'codex', envBin: 'ALITE2_UI_CODEX_BIN' },
 };
 const MCP = 'alite2-ui';
+const RUN_ENV = 'ALITE2_UI_CHAT_RUN'; // tells the MCP server which chat run it belongs to (adds the chat_permission tool)
 
 const SYSTEM = `You are the AI assistant inside Alite2 Studio, the browser editor for the LCD screens of the Alite2 light firmware. The user talks to you from the chat panel next to the editor and watches the editor while you work.
-Follow the repository rules in CLAUDE.md / AGENTS.md. Change the UI with the ${MCP} tools (start with get_state, then get_tree / get_widget); every change is one undo step for the user. Keep the firmware code (ui_ScreenState.ino, multi_language.c, widget references) in sync with the UI by editing the files in this repository; never hand-edit generated ui_* files. Verify with build_firmware after code or UI changes when the user wants a build. Never upload firmware unless the user asks, and never guess an OTA password.
+Follow the repository rules in CLAUDE.md / AGENTS.md. Change the UI with the ${MCP} tools (start with get_state, then get_tree / get_widget); every change is one undo step for the user.
+You also have your usual tools. When an action needs the user's permission, the chat panel shows an Allow / Deny card; if the user denies it, do not try the same action another way.
 Keep replies short. Answer in the user's language.`;
 
 /** Find an executable on PATH or in the usual install folders (a server started from a GUI app may have a short PATH). */
@@ -48,31 +54,31 @@ export function createAgent({ root, repo, port, log }) {
   if (info.available) log(`AI chat: ${def.label} (${bin})`);
   else log(`AI chat off: ${info.reason} — use an AI assistant over MCP`);
 
-  const mcpEnv = { ALITE2_UI_PORT: String(port), ALITE2_UI_NO_BROWSER: '1' };
+  const runs = new Map(); // run token -> { ask(tool, input) -> Promise<boolean> }
+
   // the CLI's child processes must not think they run inside another Claude Code session
   const childEnv = () => {
-    const env = { ...process.env, ...mcpEnv };
+    const env = { ...process.env, ALITE2_UI_PORT: String(port) };
     for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k.startsWith('CLAUDE_CODE_')) delete env[k];
     return env;
   };
+  const mcpEnv = (run) => ({ ALITE2_UI_PORT: String(port), ALITE2_UI_NO_BROWSER: '1', [RUN_ENV]: run });
 
-  function claudeArgs(session) {
-    const mcp = { mcpServers: { [MCP]: { command: process.execPath, args: [serverJs], env: mcpEnv } } };
+  function claudeArgs(session, run) {
+    const mcp = { mcpServers: { [MCP]: { command: process.execPath, args: [serverJs], env: mcpEnv(run) } } };
     const a = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--mcp-config', JSON.stringify(mcp), '--strict-mcp-config',
-      '--tools', 'Read,Edit,Write,Glob,Grep', // files only, no shell or web
-      '--permission-mode', 'acceptEdits',     // edits inside the repository (the working folder) only
-      // only the repository's settings: the user's own settings may add folders (additionalDirectories) or allow rules
-      '--setting-sources', 'project,local',
-      '--allowedTools', `mcp__${MCP}__*`,
+      '--mcp-config', JSON.stringify(mcp),            // same name: replaces a configured copy of this server
+      '--permission-prompt-tool', `mcp__${MCP}__chat_permission`,
+      '--allowedTools', `mcp__${MCP}__*`,             // the editor tools: the user watches every change and can undo it
       '--append-system-prompt', SYSTEM];
     if (session) a.push('--resume', session);
     return a;
   }
 
-  function codexArgs(session, prompt) {
+  function codexArgs(session, prompt, run) {
     const toml = (v) => JSON.stringify(v); // TOML basic strings and arrays of them read like JSON
-    const env = Object.entries(mcpEnv).map(([k, v]) => `${k} = ${toml(v)}`).join(', ');
+    const env = Object.entries(mcpEnv(run)).map(([k, v]) => `${k} = ${toml(v)}`).join(', ');
+    // codex exec cannot ask: it runs in the sandbox the terminal Codex uses by default
     const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-C', repo,
       '-c', `mcp_servers.${MCP}.command=${toml(process.execPath)}`,
       '-c', `mcp_servers.${MCP}.args=${toml([serverJs])}`,
@@ -133,16 +139,46 @@ export function createAgent({ root, repo, port, log }) {
     };
   }
 
+  // ---------------------------------------------------------------- permission questions (Claude's --permission-prompt-tool)
+  /** Called (through the relay) by the chat_permission tool of the run's MCP server. Answers in Claude's format. */
+  async function permission({ run, tool_name, input }) {
+    const r = typeof run === 'string' ? runs.get(run) : null;
+    if (!r) return { behavior: 'deny', message: 'The chat panel that started this request is gone.' };
+    const allow = await r.ask(String(tool_name || ''), input && typeof input === 'object' ? input : {});
+    return allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The user denied this in the chat panel. Do not try the same action another way.' };
+  }
+
   // ---------------------------------------------------------------- one chat socket per editor tab
   function onSocket(ws) {
-    let child = null, stopping = false;
+    let child = null, stopping = false, run = null;
+    const pending = new Map(); // question id -> resolve(boolean)
+    const always = new Set();  // tool names the user allowed for this conversation
+    let qid = 1;
     const send = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
-    const stop = () => { if (child) { stopping = true; child.kill('SIGTERM'); const c = child; setTimeout(() => { if (c.exitCode == null) c.kill('SIGKILL'); }, 3000); } };
+    const denyAll = () => { for (const res of pending.values()) res(false); pending.clear(); };
+    const endRun = () => { if (run) runs.delete(run); run = null; denyAll(); };
+    const stop = () => { denyAll(); if (child) { stopping = true; child.kill('SIGTERM'); const c = child; setTimeout(() => { if (c.exitCode == null) c.kill('SIGKILL'); }, 3000); } };
     send({ type: 'info', ...info });
+
+    const ask = (tool, input) => {
+      if (always.has(tool)) return Promise.resolve(true);
+      const id = qid++;
+      send({ type: 'event', kind: 'permission', id, tool: tool.replace(new RegExp(`^mcp__${MCP}__`), ''), rawTool: tool, input });
+      return new Promise((res) => pending.set(id, res));
+    };
 
     ws.on('message', (raw) => {
       let msg; try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === 'stop') { stop(); return; }
+      if (msg.type === 'reset') { always.clear(); return; }
+      if (msg.type === 'permission') {
+        const res = pending.get(msg.id);
+        if (!res) return;
+        pending.delete(msg.id);
+        if (msg.allow && msg.always && typeof msg.tool === 'string') always.add(msg.tool);
+        res(!!msg.allow);
+        return;
+      }
       if (msg.type !== 'send') return;
       const prompt = String(msg.text || '').trim();
       const session = typeof msg.session === 'string' && /^[\w-]{1,100}$/.test(msg.session) ? msg.session : null;
@@ -150,9 +186,11 @@ export function createAgent({ root, repo, port, log }) {
       if (child) { send({ type: 'event', kind: 'done', ok: false, error: 'The previous request is still running' }); return; }
       if (!prompt) return;
 
+      run = crypto.randomBytes(24).toString('hex');
+      runs.set(run, { ask });
       const isClaude = info.agent === 'claude';
       // Codex has no separate system prompt option in exec: give the instructions with the first message
-      const args = isClaude ? claudeArgs(session) : codexArgs(session, session ? prompt : `${SYSTEM}\n\n---\n\n${prompt}`);
+      const args = isClaude ? claudeArgs(session, run) : codexArgs(session, session ? prompt : `${SYSTEM}\n\n---\n\n${prompt}`, run);
       const emit = (e) => send({ type: 'event', ...e });
       const parse = isClaude ? claudeParser(emit) : codexParser(emit);
       let finished = false;
@@ -175,17 +213,18 @@ export function createAgent({ root, repo, port, log }) {
         while ((i = buf.indexOf('\n')) >= 0) { parseLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
       });
       child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-2000); });
-      child.on('error', (e) => { emitDone({ kind: 'done', ok: false, error: e.message }); child = null; });
+      child.on('error', (e) => { emitDone({ kind: 'done', ok: false, error: e.message }); child = null; endRun(); });
       child.on('close', (code, signal) => {
         parseLine(buf);
         if (signal || stopping) emitDone({ kind: 'done', ok: false, error: 'Stopped', stopped: true });
         else if (code !== 0) emitDone({ kind: 'done', ok: false, error: errTail.trim().split('\n').slice(-5).join('\n') || `exit code ${code}` });
         else emitDone({ kind: 'done', ok: true });
         child = null;
+        endRun();
       });
     });
-    ws.on('close', stop);
+    ws.on('close', () => { stop(); endRun(); });
   }
 
-  return { info, onSocket };
+  return { info, onSocket, permission };
 }

@@ -271,8 +271,9 @@ or output limits), so check the final colours on the light itself.
 
 The **AI** tab next to **Selection** runs the CLI in the repository root, so `CLAUDE.md` / `AGENTS.md` apply. Ask it
 what you would ask in the terminal; it edits the UI through the MCP tools while you watch, changes the firmware code
-and builds. **Stop** stops a run, **New chat** starts over. Claude Code gets the Alite2 Studio tools and file tools for
-the repository, without a shell. If the CLI is not installed the tab stays hidden. Details:
+and builds. **Stop** stops a run, **New chat** starts over. It can do what the assistant can do in the terminal, and
+where it would ask you there, it shows an **Allow** / **Deny** card in the chat. If the CLI is not installed the tab
+stays hidden. Details:
 [ui_studio/README.md](ui_studio/README.md#ai-chat-panel).
 
 ### One command: start the assistant in the terminal with the MCP tools connected

@@ -1,5 +1,6 @@
 // AI chat panel: talks to the Claude Code or Codex CLI that the server runs (mcp/agent.js, socket /agent).
-// The AI edits this editor tab through the alite2-ui MCP tools while the user watches, and may edit the firmware code.
+// The AI edits this editor tab through the alite2-ui MCP tools while the user watches; actions that need permission
+// show an Allow / Deny card.
 import { h } from './icons.js';
 
 const STORE = 'alite2.chat.v1';
@@ -109,7 +110,7 @@ export class ChatPanel {
   render() {
     this.list.textContent = '';
     if (!this.conv.items.length) {
-      this.list.append(h('div', { class: 'chat-empty', html: `Ask <b>${esc(this.info?.label || 'AI')}</b> to change the screens, the firmware code or to build.<br>Each UI change it makes can be undone (Ctrl+Z).<br><br>Enter sends · Shift+Enter new line` }));
+      this.list.append(h('div', { class: 'chat-empty', html: `Ask <b>${esc(this.info?.label || 'AI')}</b> anything you would ask it in the terminal: change the screens, the firmware code, build.<br>Each UI change it makes can be undone (Ctrl+Z). Other actions that need your permission show an Allow / Deny card here.<br><br>Enter sends · Shift+Enter new line` }));
     }
     for (const it of this.conv.items) this.list.append(this.view(it));
     this.scroll();
@@ -123,7 +124,36 @@ export class ChatPanel {
         h('pre', null, JSON.stringify(it.input ?? {}, null, 2) + (it.result ? '\n\n→ ' + it.result : '')));
       this.els.set(it, el); return el;
     }
+    if (it.role === 'perm') { const el = this.permView(it); this.els.set(it, el); return el; }
     return h('div', { class: 'chat-note ' + (it.level || '') }, it.text);
+  }
+  /** A permission question of the AI: what it wants to do, and Allow / Allow for this conversation / Deny. */
+  permView(it) {
+    const inp = it.input || {};
+    const body = [];
+    if (typeof inp.command === 'string') body.push(h('pre', null, inp.command), inp.description ? h('div', { class: 'perm-desc' }, inp.description) : null);
+    else if (typeof inp.file_path === 'string') {
+      body.push(h('div', { class: 'perm-file' }, inp.file_path));
+      const txt = inp.content ?? (inp.new_string != null ? `- ${inp.old_string ?? ''}\n+ ${inp.new_string}` : null);
+      if (txt != null) body.push(h('pre', null, String(txt).split('\n').slice(0, 24).join('\n') + (String(txt).split('\n').length > 24 ? '\n…' : '')));
+    } else if (typeof inp.url === 'string') body.push(h('div', { class: 'perm-file' }, inp.url), inp.prompt ? h('div', { class: 'perm-desc' }, inp.prompt) : null);
+    else body.push(h('pre', null, JSON.stringify(inp, null, 2).slice(0, 3000)));
+    const state = { allow: 'allowed', always: 'allowed for this conversation', deny: 'denied', expired: 'not answered' }[it.state];
+    return h('div', { class: 'chat-perm ' + (it.state || 'ask') },
+      h('div', { class: 'perm-head' }, state ? '' : 'Allow ', h('b', null, it.tool), state ? h('span', { class: 'perm-state' }, state) : '?'),
+      ...body,
+      it.state ? null : h('div', { class: 'perm-btns' },
+        h('button', { class: 'btn primary small', onclick: () => this.answer(it, true, false) }, 'Allow'),
+        h('button', { class: 'btn small', title: `Do not ask again for ${it.tool} in this conversation`, onclick: () => this.answer(it, true, true) }, 'Allow for this chat'),
+        h('button', { class: 'btn small perm-deny', onclick: () => this.answer(it, false, false) }, 'Deny')));
+  }
+  answer(it, allow, always) {
+    if (it.state) return;
+    this.ws?.send(JSON.stringify({ type: 'permission', id: it.qid, allow, always, tool: it.rawTool }));
+    it.state = allow ? (always ? 'always' : 'allow') : 'deny';
+    this.els.get(it)?.replaceWith(this.view(it));
+    this.save();
+    this.input.focus();
   }
   add(item) {
     const it = this.push(item);
@@ -148,6 +178,7 @@ export class ChatPanel {
   stop() { this.ws?.send(JSON.stringify({ type: 'stop' })); }
   reset() {
     if (this.busy) return;
+    this.ws?.send(JSON.stringify({ type: 'reset' })); // forget "allow for this conversation"
     this.conv.session = null; this.conv.items = [];
     this.save(); this.render();
     this.input.focus();
@@ -192,6 +223,12 @@ export class ChatPanel {
         old?.replaceWith(this.view(it));
         this.save(); break;
       }
+      case 'permission':
+        this.cur = null;
+        this.add({ role: 'perm', qid: e.id, tool: e.tool, rawTool: e.rawTool, input: e.input, state: null });
+        if (!this.tab.classList.contains('active')) this.app.showRightTab('ai');
+        this.app.toast(`${this.info?.label || 'AI'} asks to run ${e.tool}`, 'warn');
+        break;
       case 'notice':
         this.add({ role: 'note', level: 'warn', text: e.text }); break;
       case 'done':
@@ -200,7 +237,10 @@ export class ChatPanel {
   }
   finish(e) {
     this.cur = null; this.tools = null;
-    for (const it of this.conv.items) if (it.role === 'tool' && it.ok == null) it.ok = false;
+    for (const it of this.conv.items) {
+      if (it.role === 'tool' && it.ok == null) it.ok = false;
+      if (it.role === 'perm' && !it.state) it.state = 'expired';
+    }
     if (!e.ok) this.add({ role: 'note', level: e.stopped ? 'warn' : 'err', text: e.error || 'Failed' });
     // a failed first turn can leave a session id that cannot be resumed: start fresh next time
     if (!e.ok && !e.stopped && this.conv.items.filter((i) => i.role === 'user').length <= 1) this.conv.session = null;
