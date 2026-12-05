@@ -54,6 +54,7 @@ export function createAgent({ root, repo, port, log }) {
   if (info.available) log(`AI chat: ${def.label} (${bin})`);
   else log(`AI chat off: ${info.reason} — use an AI assistant over MCP`);
 
+  const workDir = path.resolve(repo);
   const runs = new Map(); // run token -> { ask(tool, input) -> Promise<boolean> }
 
   // the CLI's child processes must not think they run inside another Claude Code session
@@ -69,6 +70,7 @@ export function createAgent({ root, repo, port, log }) {
     const a = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--mcp-config', JSON.stringify(mcp),            // same name: replaces a configured copy of this server
       '--permission-prompt-tool', `mcp__${MCP}__chat_permission`,
+      '--disallowedTools', `mcp__${MCP}__chat_permission`, // only Claude Code calls it, never the model (no forged questions)
       '--allowedTools', `mcp__${MCP}__*`,             // the editor tools: the user watches every change and can undo it
       '--append-system-prompt', SYSTEM];
     if (session) a.push('--resume', session);
@@ -148,23 +150,42 @@ export function createAgent({ root, repo, port, log }) {
     return allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The user denied this in the chat panel. Do not try the same action another way.' };
   }
 
+  /** What "allow for this conversation" covers, like Claude Code's own rules: the exact command, edits to files inside
+   *  the working folder, one web domain, or the whole tool for other tools. */
+  const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+  function alwaysScope(tool, input) {
+    if (tool === 'Bash' && typeof input.command === 'string') return { kind: 'command', key: 'Bash\0' + input.command };
+    if (EDIT_TOOLS.has(tool)) {
+      const f = input.file_path || input.notebook_path;
+      if (typeof f !== 'string') return null;
+      const abs = path.resolve(workDir, f);
+      return abs.startsWith(workDir + path.sep) ? { kind: 'edits', key: 'edits' } : { kind: 'file', key: 'file\0' + abs, value: abs };
+    }
+    if (tool === 'WebFetch' && typeof input.url === 'string') {
+      try { const host = new URL(input.url).hostname; return { kind: 'domain', key: 'domain\0' + host, value: host }; } catch { return null; }
+    }
+    return { kind: 'tool', key: 'tool\0' + tool };
+  }
+
   // ---------------------------------------------------------------- one chat socket per editor tab
   function onSocket(ws) {
     let child = null, stopping = false, run = null;
-    const pending = new Map(); // question id -> resolve(boolean)
-    const always = new Set();  // tool names the user allowed for this conversation
+    const pending = new Map(); // question id -> { res(boolean), scope }: the server decides what an answer covers
+    const always = new Set();  // alwaysScope keys the user allowed for this conversation
     let qid = 1;
     const send = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
-    const denyAll = () => { for (const res of pending.values()) res(false); pending.clear(); };
+    const denyAll = () => { for (const q of pending.values()) q.res(false); pending.clear(); };
     const endRun = () => { if (run) runs.delete(run); run = null; denyAll(); };
     const stop = () => { denyAll(); if (child) { stopping = true; child.kill('SIGTERM'); const c = child; setTimeout(() => { if (c.exitCode == null) c.kill('SIGKILL'); }, 3000); } };
     send({ type: 'info', ...info });
 
     const ask = (tool, input) => {
-      if (always.has(tool)) return Promise.resolve(true);
+      const scope = alwaysScope(tool, input);
+      if (scope && always.has(scope.key)) return Promise.resolve(true);
       const id = qid++;
-      send({ type: 'event', kind: 'permission', id, tool: tool.replace(new RegExp(`^mcp__${MCP}__`), ''), rawTool: tool, input });
-      return new Promise((res) => pending.set(id, res));
+      send({ type: 'event', kind: 'permission', id, tool: tool.replace(new RegExp(`^mcp__${MCP}__`), ''), input,
+        always: scope ? { kind: scope.kind, value: scope.value ?? null } : null });
+      return new Promise((res) => pending.set(id, { res, scope }));
     };
 
     ws.on('message', (raw) => {
@@ -172,11 +193,11 @@ export function createAgent({ root, repo, port, log }) {
       if (msg.type === 'stop') { stop(); return; }
       if (msg.type === 'reset') { always.clear(); return; }
       if (msg.type === 'permission') {
-        const res = pending.get(msg.id);
-        if (!res) return;
+        const q = pending.get(msg.id);
+        if (!q) return;
         pending.delete(msg.id);
-        if (msg.allow && msg.always && typeof msg.tool === 'string') always.add(msg.tool);
-        res(!!msg.allow);
+        if (msg.allow === true && msg.always === true && q.scope) always.add(q.scope.key);
+        q.res(msg.allow === true);
         return;
       }
       if (msg.type !== 'send') return;

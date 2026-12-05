@@ -127,29 +127,47 @@ export class ChatPanel {
     if (it.role === 'perm') { const el = this.permView(it); this.els.set(it, el); return el; }
     return h('div', { class: 'chat-note ' + (it.level || '') }, it.text);
   }
-  /** A permission question of the AI: what it wants to do, and Allow / Allow for this conversation / Deny. */
+  /** A permission question of the AI: everything it wants to run or write (scrollable, never cut), then the buttons. */
   permView(it) {
     const inp = it.input || {};
     const body = [];
-    if (typeof inp.command === 'string') body.push(h('pre', null, inp.command), inp.description ? h('div', { class: 'perm-desc' }, inp.description) : null);
-    else if (typeof inp.file_path === 'string') {
-      body.push(h('div', { class: 'perm-file' }, inp.file_path));
-      const txt = inp.content ?? (inp.new_string != null ? `- ${inp.old_string ?? ''}\n+ ${inp.new_string}` : null);
-      if (txt != null) body.push(h('pre', null, String(txt).split('\n').slice(0, 24).join('\n') + (String(txt).split('\n').length > 24 ? '\n…' : '')));
-    } else if (typeof inp.url === 'string') body.push(h('div', { class: 'perm-file' }, inp.url), inp.prompt ? h('div', { class: 'perm-desc' }, inp.prompt) : null);
-    else body.push(h('pre', null, JSON.stringify(inp, null, 2).slice(0, 3000)));
-    const state = { allow: 'allowed', always: 'allowed for this conversation', deny: 'denied', expired: 'not answered' }[it.state];
+    const block = (label, text) => {
+      const t = String(text ?? '');
+      const lines = t.split('\n').length;
+      body.push(h('div', { class: 'perm-label' }, label, lines > 12 || t.length > 1500 ? h('span', { class: 'perm-long' }, ' ' + '{n} lines · {c} characters: scroll to read all of it'.replace('{n}', lines).replace('{c}', t.length)) : null),
+        h('pre', null, t));
+    };
+    const edits = Array.isArray(inp.edits) ? inp.edits : null;
+    if (typeof inp.command === 'string') { block('command', inp.command); if (inp.description) body.push(h('div', { class: 'perm-desc' }, inp.description)); }
+    else if (typeof inp.file_path === 'string' || typeof inp.notebook_path === 'string') {
+      body.push(h('div', { class: 'perm-file' }, inp.file_path || inp.notebook_path));
+      if (inp.content != null) block('content', inp.content);
+      if (inp.old_string != null || inp.new_string != null) {
+        block('old_string', inp.old_string); block('new_string', inp.new_string);
+        if (inp.replace_all) body.push(h('div', { class: 'perm-desc' }, '(replaces every occurrence)'));
+      }
+      if (edits) edits.forEach((e, i) => { block('edit {i}'.replace('{i}', i + 1) + ' · old_string', e.old_string); block('edit {i}'.replace('{i}', i + 1) + ' · new_string', e.new_string); });
+      if (inp.new_source != null) block(`new_source (${inp.edit_mode || 'replace'}${inp.cell_id ? ', ' + inp.cell_id : ''})`, inp.new_source);
+      const known = new Set(['file_path', 'notebook_path', 'content', 'old_string', 'new_string', 'replace_all', 'edits', 'new_source', 'edit_mode', 'cell_id', 'cell_type']);
+      const rest = Object.fromEntries(Object.entries(inp).filter(([k]) => !known.has(k)));
+      if (Object.keys(rest).length) block('input', JSON.stringify(rest, null, 2));
+    } else if (typeof inp.url === 'string') { body.push(h('div', { class: 'perm-file' }, inp.url)); if (inp.prompt) body.push(h('div', { class: 'perm-desc' }, inp.prompt)); }
+    else block('input', JSON.stringify(inp, null, 2));
+    const state = { allow: 'allowed', always: 'allowed for this chat', deny: 'denied', expired: 'not answered' }[it.state];
+    const al = it.always;
+    const alLabel = al && { command: 'Allow this command for this chat', edits: 'Allow file edits in the working folder for this chat', file: 'Allow edits to this file for this chat',
+      domain: 'Allow {v} for this chat'.replace('{v}', al.value), tool: 'Allow {t} for this chat'.replace('{t}', it.tool) }[al.kind];
     return h('div', { class: 'chat-perm ' + (it.state || 'ask') },
       h('div', { class: 'perm-head' }, state ? '' : 'Allow ', h('b', null, it.tool), state ? h('span', { class: 'perm-state' }, state) : '?'),
       ...body,
       it.state ? null : h('div', { class: 'perm-btns' },
         h('button', { class: 'btn primary small', onclick: () => this.answer(it, true, false) }, 'Allow'),
-        h('button', { class: 'btn small', title: `Do not ask again for ${it.tool} in this conversation`, onclick: () => this.answer(it, true, true) }, 'Allow for this chat'),
+        alLabel ? h('button', { class: 'btn small', onclick: () => this.answer(it, true, true) }, alLabel) : null,
         h('button', { class: 'btn small perm-deny', onclick: () => this.answer(it, false, false) }, 'Deny')));
   }
   answer(it, allow, always) {
     if (it.state) return;
-    this.ws?.send(JSON.stringify({ type: 'permission', id: it.qid, allow, always, tool: it.rawTool }));
+    this.ws?.send(JSON.stringify({ type: 'permission', id: it.qid, allow, always }));
     it.state = allow ? (always ? 'always' : 'allow') : 'deny';
     this.els.get(it)?.replaceWith(this.view(it));
     this.save();
@@ -225,7 +243,7 @@ export class ChatPanel {
       }
       case 'permission':
         this.cur = null;
-        this.add({ role: 'perm', qid: e.id, tool: e.tool, rawTool: e.rawTool, input: e.input, state: null });
+        this.add({ role: 'perm', qid: e.id, tool: e.tool, input: e.input, always: e.always, state: null });
         if (!this.tab.classList.contains('active')) this.app.showRightTab('ai');
         this.app.toast(`${this.info?.label || 'AI'} asks to run ${e.tool}`, 'warn');
         break;

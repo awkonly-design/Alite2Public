@@ -94,7 +94,10 @@ firmware code in sync, or build; you watch the editor while it works, and each U
   your MCP servers. The `alite2-ui` server is passed under its usual name, so it replaces a configured copy.
 - Claude asks before acting where it would ask in the terminal: the chat shows an **Allow** / **Allow for this chat** /
   **Deny** card (`--permission-prompt-tool`, answered through the `chat_permission` tool of this MCP server). Only the
-  chat that sent the message can answer, and **Stop** or closing the page denies what is still open.
+  chat that sent the message can answer, the model cannot call `chat_permission` itself, and **Stop** or closing the page
+  denies what is still open. The card shows everything the action would run or write (long content scrolls, with a
+  warning). **Allow for this chat** covers what Claude Code's own rules would: that exact command, file edits inside the
+  repository (or that one file outside it), that web domain, or the whole tool for other tools.
   The Alite2 Studio tools run without asking: you watch every UI change and can undo it.
 - `codex exec` cannot ask: Codex runs in `--sandbox workspace-write`, the sandbox the terminal Codex uses by default,
   and gets the server through `-c mcp_servers.alite2-ui.*`. This path follows the Codex docs but has not been tried yet.
